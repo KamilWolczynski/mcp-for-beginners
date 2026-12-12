@@ -74,7 +74,8 @@ async def run() -> None:
     ) as provider, Client(parameters, mode="2026-07-28") as client:
         discovery = DiscoverResult.model_validate(await client.session.send_discover("2026-07-28"))
         client.session.adopt(discovery)
-        print(await answer(client, provider, os.environ["OPENAI_MODEL"], "Add 2 to 20"))
+        question = input("your question")
+        print(await answer(client, provider, os.environ["OPENAI_MODEL"], question))
 
 
 if __name__ == "__main__":
