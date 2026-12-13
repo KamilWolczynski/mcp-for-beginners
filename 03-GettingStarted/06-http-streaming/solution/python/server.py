@@ -24,6 +24,32 @@ async def process_files(message: str, ctx: Context) -> dict[str, object]:
     return {"files": files, "message": message}
 
 
+def guess_priority(text: str) -> str:
+    """Guess ticket priority (high, medium, low) from keywords"""
+    text = text.lower()
+    high_words = ["down", "urgent", "cannot log in"]
+    medium_words = ["can wait", "affects one user", "workaround exists"]
+    for word in high_words:
+        if word in text:
+            return "high"
+
+    for word in medium_words:
+        if word in text:
+            return "medium"
+    
+    return "low"
+
+@mcp.tool()
+async def triage_batch(ctx: Context) -> list[str]:
+    """Guess priority for a batch of tickets, reporting progress"""
+    tickets = ["the server is down", "printer jam, workaround exists", "new mouse please"]
+    results = []
+    for i, ticket in enumerate(tickets, start=1):
+        priority = guess_priority(ticket)
+        results.append(f"{ticket}: {priority}")
+        await ctx.report_progress(i, total=len(tickets), message=f"ticket {i} of {len(tickets)}: {priority}")
+    return results
+
 app = mcp.streamable_http_app(
     stateless_http=True, transport_security=security, host="127.0.0.1",
 )

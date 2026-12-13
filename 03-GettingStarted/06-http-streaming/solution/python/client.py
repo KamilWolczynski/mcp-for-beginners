@@ -15,7 +15,7 @@ async def main() -> None:
         discovery = DiscoverResult.model_validate(await client.session.send_discover("2026-07-28"))
         client.session.adopt(discovery)
         result = await client.call_tool(
-            "process_files", {"message": "hello"}, progress_callback=show_progress,
+            "triage_batch", {}, progress_callback=show_progress,
         )
         if result.is_error:
             raise RuntimeError(str(result.content))
