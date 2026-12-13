@@ -26,8 +26,12 @@ async def answer(
     client: Client, provider: AsyncOpenAI, model: str, prompt: str,
     approve: Callable[[str, dict], Awaitable[bool]] = confirm_tool,
 ) -> str:
-    """Return tool results to the model before requesting its final answer."""
+    """Keep running tools until the model gives a final answer"""
+
+    # 1. Ask the MCP server which tools exist
     tools = (await client.list_tools()).tools
+
+    # 2. Rewrap them in the shape OpenAI expects (inputSchema -> parameters)
     definitions = [
         {"type": "function", "function": {
             "name": tool.name,
@@ -36,27 +40,59 @@ async def answer(
         }}
         for tool in tools
     ]
+
+    # 3. Allow-list: only these names may ever be executed
     allowed = {tool.name for tool in tools}
+
+    # 4. The conversation history starts with the user's question
     messages = [{"role": "user", "content": prompt}]
+
+    # 5. First question to the model, with the tool menu attached
     response = await provider.chat.completions.create(model=model, messages=messages, tools=definitions)
     message = response.choices[0].message
-    messages.append(message.model_dump(exclude_none=True))
-    for call in message.tool_calls or []:
-        if call.type != "function" or call.function.name not in allowed:
-            raise ValueError("Provider requested an unadvertised tool")
-        arguments = json.loads(call.function.arguments)
-        if not isinstance(arguments, dict):
-            raise ValueError("Tool arguments must be a JSON object")
-        if not await approve(call.function.name, arguments):
-            raise PermissionError("Tool call was not approved")
-        result = await client.call_tool(call.function.name, arguments)
-        messages.append({
-            "role": "tool",
-            "tool_call_id": call.id,
-            "content": result.model_dump_json(by_alias=True, exclude_none=True),
-        })
-    if message.tool_calls:
-        response = await provider.chat.completions.create(model=model, messages=messages)
+
+    # (the messages.append(...) line that was here moves into the loop, see 7)
+    # messages.append(message.model_dump(exclude_none=True))
+
+    # 6. Safety brake against a model that never stops asking for tools
+    rounds_count = 0
+
+    while message.tool_calls:
+        # keep going as long as the model wants tools
+        rounds_count += 1
+        print(f"round {rounds_count}")
+        if rounds_count > 4:
+            raise RuntimeError("Too many tool rounds, stopping")
+
+        # 7. Save the model's tool request in the history, every round,
+        # so the tool results below reply to something the model can see
+
+        messages.append(message.model_dump(exclude_none=True))
+
+        # 8. Run every tool the model asked for this round
+
+        for call in message.tool_calls:
+            if call.type != "function" or call.function.name not in allowed:
+                raise ValueError("Provider requested an unadvertised tool")
+            
+            arguments = json.loads(call.function.arguments)
+            if not isinstance(arguments, dict):
+                raise ValueError("Tool arguments must be a JSON object")
+       
+            if not await approve(call.function.name, arguments):
+                raise PermissionError("Tool call was not approved")
+
+            result = await client.call_tool(call.function.name, arguments)
+            messages.append({
+                "role": "tool",
+                "tool_call_id": call.id, # links this result to its request
+                "content": result.model_dump_json(by_alias=True, exclude_none=True),
+            })
+
+        # 9. Ask the model again (once per round, AFTER all tools ran),
+        #   with the updated history and the tool menu, so it can ask for more
+        
+        response = await provider.chat.completions.create(model=model, messages=messages, tools=definitions)
         message = response.choices[0].message
     if not message.content:
         raise RuntimeError("The provider returned no final answer")
