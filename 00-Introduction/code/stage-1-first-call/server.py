@@ -21,7 +21,7 @@ async def get_shipment_status(
     ref: Annotated[
         str,
         Field(
-            pattern=r"^PL-\d{4}$",
+            pattern=r"^[Pp][lL]-\d{4}$",
             description=(
                 "The shipment reference to look up, for example PL-4417. "
                 "Case-insensitive. This is the only thing the tool needs."
